@@ -31,6 +31,20 @@ import {
   outputFormatsList,
 } from "./RadioOptions";
 
+const FHIR_URL_IN_USE_MESSAGE =
+  "This FHIR Server Base URL is already in use. Please enter a unique URL.";
+
+// Converts a form value to a number, keeping 0 (only an empty value becomes null).
+const toNumberOrNull = (value: unknown) =>
+  value === undefined || value === null || value === "" ? null : Number(value);
+
+// Converts a stored boolean (or "true"/"false") to the value used by the radio buttons.
+const toRadioValue = (value: unknown) =>
+  value === true || value === "true"
+    ? "true"
+    : value === false || value === "false"
+    ? "false"
+    : undefined;
 
 const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
   selectedHealthCareSettings,
@@ -68,8 +82,6 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
   const [smtpSslEnabled, setSmtpSslEnabled] = useState(false);
   const [directTlsVersion, setDirectTlsVersion] = useState("");
 
-  const [imapAuthEnabled, setImapAuthEnabled] = useState(false);
-  const [imapSslEnabled, setImapSslEnabled] = useState(false);
   const [debugEnabled, setDebugEnabled] = useState(false);
 
   const [karFhirServerURLList, setKarFhirServerURLList] = useState<any[]>([]);
@@ -82,6 +94,7 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
   const [formState, setFormState] = useState<any>({}); // holds fields like authType, clientId, etc.
 
   const [isSaved, setIsSaved] = useState(false);
+  const [fhirUrlInUse, setFhirUrlInUse] = useState(false);
 
   // useEffect for initialization
   useEffect(() => {
@@ -192,6 +205,9 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
       newFormState.startThreshold = settings.encounterStartThreshold;
       newFormState.endThreshold = settings.encounterEndThreshold;
       newFormState.keystoreAlias = settings.backendAuthKeyAlias;
+      // The IMAP radio buttons compare against the strings "true" / "false".
+      newFormState.imapAuthEnabled = toRadioValue(settings.imapAuthEnabled);
+      newFormState.imapSslEnabled = toRadioValue(settings.imapSslEnabled);
       setSmtpSslEnabled(
         settings.smtpSslEnabled === true || settings.smtpSslEnabled === "true"
       );
@@ -264,10 +280,25 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
     e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
   ) => {
     const { name, value } = e.target;
+    if (name === "fhirServerBaseURL") setFhirUrlInUse(false);
     setFormState((prev: any) => ({
       ...prev,
       [name]: value.trimStart(), // Prevent leading spaces
     }));
+  };
+
+  // Returns true when another HealthCare Setting already uses this FHIR Server Base URL.
+  // The backend answers 409 in that case. Any other failure returns false and the save
+  // goes ahead, since the backend still rejects duplicates on save.
+  const isFhirServerUrlInUse = async (url: string) => {
+    try {
+      await axiosInstance.get("/api/healthcareSettings/check", {
+        params: { url },
+      });
+      return false;
+    } catch (error: any) {
+      return error?.response?.status === 409;
+    }
   };
 
   const handleRadioChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -432,14 +463,6 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
     setDirectTlsVersion(e.target.value as "TLSv1.1" | "TLSv1.2");
   };
 
-  const handleImapAuthEnabled = (e: ChangeEvent<HTMLInputElement>) => {
-    setImapAuthEnabled(e.target.value === "true");
-  };
-
-  const handleImapSslEnabled = (e: ChangeEvent<HTMLInputElement>) => {
-    setImapSslEnabled(e.target.value === "true");
-  };
-
   const handleDebugEnabled = (e: ChangeEvent<HTMLInputElement>) => {
     setDebugEnabled(e.target.value === "true");
   };
@@ -515,8 +538,9 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
       smtpAuthEnabled,
       smtpSslEnabled,
       directTlsVersion: smtpSslEnabled ? directTlsVersion : null,
-      imapAuthEnabled,
-      imapSslEnabled,
+      imapAuthEnabled:
+        s.imapAuthEnabled === true || s.imapAuthEnabled === "true",
+      imapSslEnabled: s.imapSslEnabled === true || s.imapSslEnabled === "true",
       debugEnabled,
       backendAuthKeyAlias: s.keystoreAlias ?? null,
       username: s.username ?? "",
@@ -540,10 +564,10 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
       orgId: s.orgId ?? null,
       defaultProviderId: s.defaultProviderId ?? null,
       offhoursEnabled: s.offhoursEnabled === true,
-      offHoursStart: s.offHoursStart ?? null,
-      offHoursStartMin: s.offHoursStartMin ?? null,
-      offHoursEnd: s.offHoursEnd ?? null,
-      offHoursEndMin: s.offHoursEndMin ?? null,
+      offHoursStart: toNumberOrNull(s.offHoursStart),
+      offHoursStartMin: toNumberOrNull(s.offHoursStartMin),
+      offHoursEnd: toNumberOrNull(s.offHoursEnd),
+      offHoursEndMin: toNumberOrNull(s.offHoursEndMin),
       offHoursTimezone: s.offHoursTimezone ?? null,
     };
 
@@ -552,6 +576,22 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
       !isAddNew && selectedHealthCareSettings ? "PUT" : "POST";
     if (requestMethod === "PUT") {
       healthCareSettings["id"] = selectedHealthCareSettings.id;
+    }
+
+    // Check the FHIR Server Base URL is not used by another setting (new settings, or an
+    // edit that changes the URL).
+    const urlChanged =
+      requestMethod === "POST" ||
+      s.fhirServerBaseURL !== selectedHealthCareSettings?.fhirServerBaseURL;
+    if (urlChanged && (await isFhirServerUrlInUse(s.fhirServerBaseURL))) {
+      setFhirUrlInUse(true);
+      setActiveKey("0");
+      toast.error(FHIR_URL_IN_USE_MESSAGE, {
+        position: "bottom-right",
+        autoClose: 5000,
+        theme: "colored",
+      });
+      return;
     }
 
     try {
@@ -773,9 +813,14 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
                       value={formState.fhirServerBaseURL}
                       onChange={handleChange}
                       isInvalid={
-                        isValidated && !formState.fhirServerBaseURL?.trim()
+                        fhirUrlInUse ||
+                        (isValidated && !formState.fhirServerBaseURL?.trim())
                       }
-                      feedback="Please provide a FHIR Server Base URL."
+                      feedback={
+                        fhirUrlInUse
+                          ? FHIR_URL_IN_USE_MESSAGE
+                          : "Please provide a FHIR Server Base URL."
+                      }
                       required
                     />
                     <FormInputGroup
@@ -900,12 +945,7 @@ const HealthCareSettings: React.FC<HealthCareSettingsProps> = ({
                           placeholder="Enter  Direct Endpoint Certificate Name or Alias:"
                           value={formState.directEndpointCertificateNameOrAlias}
                           onChange={handleChange}
-                          isInvalid={
-                            isValidated &&
-                            !formState.directEndpointCertificateNameOrAlias?.trim()
-                          }
-                          feedback="Please provide a  Direct Endpoint Certificate Name or Alias."
-                          required
+                          required={false}
                         />
                         <FormInputGroup
                           label="Direct Recipient Address:"

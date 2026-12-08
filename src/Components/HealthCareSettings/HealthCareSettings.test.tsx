@@ -834,4 +834,140 @@ describe("HealthCareSettings Component", () => {
     });
   });
   });
+
+  describe("GitHub issue fixes", () => {
+    const fillRequiredFields = () => {
+      const values: Record<string, string> = {
+        "Client Id:": "test-client",
+        "Client Secret:": "test-secret",
+        "Scopes:": "patient/*.read",
+        "FHIR Server Base URL:": "https://fhir.example.com",
+        "Token Endpoint:": "https://token.example.com",
+        "Direct Host:": "direct.example.com",
+        "Direct Sender User Name:": "directuser",
+        "Direct Sender Password:": "directpass",
+        "Direct Recipient Address:": "recipient@example.com",
+        "SMTP URL:": "smtp.example.com",
+        "SMTP Port:": "587",
+        "Encounter Start Time Threshold in hours:": "24",
+        "Encounter End Time Threshold in hours:": "48",
+        "Organization Name:": "Test Org",
+        "Organization Name Space URL:": "https://org.example.com",
+        "Organization Id:": "org-123",
+        "Assigning Authority Id:": "auth-123",
+        "Default Provider Id for Document Reference creation:": "provider-123",
+      };
+      Object.entries(values).forEach(([label, value]) =>
+        fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      );
+    };
+
+    const savedPayload = (method: string) => {
+      const call = vi
+        .mocked(axiosInstance)
+        .mock.calls.find((c: any[]) => c[0]?.method === method);
+      return call ? JSON.parse((call[0] as any).data) : undefined;
+    };
+
+    it("#27: Direct Endpoint Certificate Name or Alias is optional", async () => {
+      renderComponent({ addNewHealthCare: true });
+
+      expect(
+        screen.getByLabelText("Direct Endpoint Certificate Name or Alias:")
+      ).not.toBeRequired();
+
+      fillRequiredFields();
+      fireEvent.click(screen.getByText("Save"));
+
+      await waitFor(
+        () => expect(toast.success).toHaveBeenCalledWith("Success", expect.any(Object)),
+        { timeout: 10000 }
+      );
+    });
+
+    it("#25: does not save when the FHIR Server Base URL is already in use", async () => {
+      const mockAxios = axiosInstance as any;
+      mockAxios.get = vi.fn((url: string) =>
+        url === "/api/healthcareSettings/check"
+          ? Promise.reject({ response: { status: 409 } })
+          : Promise.resolve({ status: 200, data: [] })
+      );
+
+      renderComponent({ addNewHealthCare: true });
+      fillRequiredFields();
+      fireEvent.click(screen.getByText("Save"));
+
+      const message =
+        "This FHIR Server Base URL is already in use. Please enter a unique URL.";
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(message, expect.any(Object))
+      );
+      expect(mockAxios.get).toHaveBeenCalledWith("/api/healthcareSettings/check", {
+        params: { url: "https://fhir.example.com" },
+      });
+      expect(savedPayload("POST")).toBeUndefined();
+      expect(screen.getByText(message)).toBeInTheDocument();
+    });
+
+    it("#25: saves when the FHIR Server Base URL is not in use", async () => {
+      renderComponent({ addNewHealthCare: true });
+      fillRequiredFields();
+      fireEvent.click(screen.getByText("Save"));
+
+      await waitFor(
+        () => expect(savedPayload("POST")?.fhirServerBaseURL).toBe("https://fhir.example.com"),
+        { timeout: 10000 }
+      );
+    });
+
+    it("#29: saves an Off Hours End Minute of 0", async () => {
+      renderComponent({ addNewHealthCare: true });
+      fillRequiredFields();
+
+      fireEvent.click(document.getElementById("offhoursTrue")!);
+      const values: Record<string, string> = {
+        "Off Hours Start Hour:": "18",
+        "Off Hours Start Minute:": "15",
+        "Off Hours End Hour:": "8",
+        "Off Hours End Minute:": "0",
+        "Off Hours Timezone:": "UTC",
+      };
+      Object.entries(values).forEach(([label, value]) =>
+        fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      );
+      fireEvent.click(screen.getByText("Save"));
+
+      await waitFor(() => expect(savedPayload("POST")).toBeDefined(), {
+        timeout: 10000,
+      });
+      const payload = savedPayload("POST");
+      expect(payload.offhoursEnabled).toBe(true);
+      expect(payload.offHoursStart).toBe(18);
+      expect(payload.offHoursStartMin).toBe(15);
+      expect(payload.offHoursEnd).toBe(8);
+      expect(payload.offHoursEndMin).toBe(0);
+    });
+
+    it("#28: saves the IMAP Auth and IMAP SSL values selected in the form", async () => {
+      renderComponent({ addNewHealthCare: true });
+      fillRequiredFields();
+
+      fireEvent.click(screen.getByDisplayValue("imap"));
+      fireEvent.change(screen.getByLabelText("IMAP URL:"), {
+        target: { value: "imap.example.com" },
+      });
+      fireEvent.change(screen.getByLabelText("IMAP Port:"), {
+        target: { value: "993" },
+      });
+      fireEvent.click(document.getElementById("imapAuthEnabledTrue")!);
+      fireEvent.click(document.getElementById("imapSslEnabledFalse")!);
+      fireEvent.click(screen.getByText("Save"));
+
+      await waitFor(() => expect(savedPayload("POST")).toBeDefined(), {
+        timeout: 10000,
+      });
+      expect(savedPayload("POST").imapAuthEnabled).toBe(true);
+      expect(savedPayload("POST").imapSslEnabled).toBe(false);
+    });
+  });
 });

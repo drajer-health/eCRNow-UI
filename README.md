@@ -11,6 +11,13 @@ eCRNow-UI enables healthcare providers to:
 - Configure Public Health Authority (PHA) endpoints
 - Handle OAuth2/FHIR integration with various EHR systems
 
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [Steps to Run eCRNow-UI](documents/Steps%20to%20Run%20eCRNow-UI.md) | Setting up and running the UI locally: prerequisites, environment variables, commands and backend integration |
+| [Deployment Guide](documents/DEPLOYMENT_GUIDE.md) | Running the UI with Docker or Tomcat, plus development mode |
+
 ## Technology Stack
 
 - **Frontend Framework:** React 18.3.1 with TypeScript 5.8.3
@@ -229,4 +236,4 @@ This project is part of the eCRNow system for Electronic Case Reporting.
 
 ## Support
 
-For issues and questions, please refer to the project documentation or contact the development team.
+For issues and questions, please refer to the [documentation](#documentation) or contact the development team.
